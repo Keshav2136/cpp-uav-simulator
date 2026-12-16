@@ -1,56 +1,96 @@
 # C++ UAV Simulator
 
-![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)
+A dependency-free C++17 quadcopter flight simulation: A* route planning
+around buildings, PID position control, point-mass dynamics with gravity,
+drag and wind, battery drain, a geofence, and a low-battery
+return-to-home failsafe. The demo plans a route across a city-block map,
+takes off, and flies it while printing once-per-second telemetry.
 
-A C++ simulator for an unmanned aerial vehicle (UAV) — modelling flight dynamics, control inputs, and waypoint navigation in a simulated environment.
+Everything is simulated in-process. There is no ROS, no PX4, no hardware
+interface, and nothing here can fly a real drone.
 
-## 🛠️ Tech Stack
-- C++17
-- CMake (if included in the archive)
-- STL data structures and basic physics/control modelling
+## What it demonstrates
 
-## 📦 Project Archive
-The full source code is provided in `cpp-uav-simulator.zip` in this repository. Download and unzip it to explore or run the project.
+- **A\* mission planning** over an ASCII no-fly map (`#` = building),
+  with collinear points dropped so the UAV flies straight legs between
+  turn waypoints at cruise altitude.
+- **PID position control** (one controller per axis, integral
+  anti-windup, derivative on measurement velocity to avoid setpoint
+  kick), with horizontal/vertical acceleration limits.
+- **Dynamics**: thrust acceleration minus gravity, quadratic-free linear
+  drag, steady wind disturbance, semi-implicit Euler integration at
+  50 Hz, ground collision clamp.
+- **Battery model**: hover baseline power plus a term growing with the
+  square of thrust ratio; percent remaining drives the failsafe.
+- **Failsafe**: below 25% battery the mission is abandoned, the UAV
+  returns above home and lands (`Mode::ReturnToHome` -> `Mode::Landed`).
+- **Geofence**: commanded targets are clamped into an allowed box.
 
-## 🚀 Getting Started
+## Build and run
 
-### Prerequisites
-- C++17 compiler (GCC or Clang)
-- CMake 3.5 or newer (if the archive includes `CMakeLists.txt`)
-- Any additional dependencies listed in `CMakeLists.txt`
+With CMake:
 
-### 1. Unzip the project
-```bash
-unzip cpp-uav-simulator.zip
-cd cpp-uav-simulator
-```
-If the extracted folder has a different name, `cd` into that folder.
-
-### 2. Build with CMake
-```bash
+```sh
 cmake -S . -B build
-cmake --build build -j
-```
-If there is no `CMakeLists.txt`, compile the sources directly, for example:
-
-```bash
-g++ -std=c++17 -O2 -o uav-simulator src/*.cpp
-```
-Adjust the source paths to match the archive layout.
-
-### 3. Run tests (if included)
-```bash
-ctest --test-dir build
+cmake --build build
+./build/uav_sim
 ```
 
-### 4. Run the simulator
-```bash
-./build/cpp-uav-simulator
-```
-If the executable has a different name, run the binary produced in the `build` folder (or `./uav-simulator` if you compiled it directly). This is a console simulation, so it does not open a network port; check the source or config files in the archive for parameters such as waypoints, timestep, and controller gains.
+Or directly with g++:
 
-## 👤 Author
-**Keshav Sharma** — Software Engineer
-- GitHub: https://github.com/Keshav2136
-- Portfolio: https://developer.fluxiondynamic.com
-- LinkedIn: https://www.linkedin.com/in/keshav2136
+```sh
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Uav.cc src/main.cc -o uav_sim
+./uav_sim
+```
+
+## Tests
+
+```sh
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+# or
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Uav.cc tests/test_uav.cc -o test_uav
+./test_uav
+```
+
+Tests cover hover stability and battery drain, PID altitude step
+response and overshoot, A* routing / sealed goal / waypoint
+simplification, a three-waypoint mission in wind, the low-battery
+return-to-home landing, and geofence clamping.
+
+## Example output
+
+```
+A* route: 27 cells (cost 26), simplified to 5 waypoints at 12 m cruise altitude
+t=  1.0s  wp=0  pos=(  6.1,  41.9,  2.5)  speed= 4.8 m/s  battery= 99.8%
+...
+Reached final waypoint: yes
+Flight time: 34.4 s   distance flown: 114.9 m   final error: 0.35 m
+Battery remaining: 96.1%   waypoints reached: 6/6
+```
+
+## Layout
+
+```
+src/Uav.h / src/Uav.cc   Vec3, PID, quadcopter dynamics/failsafe, A*, mission runner
+src/main.cc              city map, A* route, takeoff + waypoint flight, telemetry
+tests/test_uav.cc        self-contained checks, no test framework needed
+```
+
+## Limitations (read before trusting the flight model)
+
+- Point-mass model only: no attitude dynamics, motor mixing, rotor
+  inertia, or thrust saturation per motor. Real quadcopters tilt to
+  accelerate, which couples the axes; here horizontal acceleration is
+  commanded directly.
+- Perfect state knowledge: no GPS/IMU noise, no estimator (no EKF), no
+  sensor latency. The PID sees exact position and velocity.
+- Wind is a constant acceleration, not turbulence or gusts; drag is
+  linear in velocity, not quadratic.
+- Battery/power numbers are invented round figures, not measured from
+  any airframe. Do not use them for flight planning.
+- A* is 2D at a fixed cruise altitude: building heights, climb/descent
+  clearance, and dynamic obstacles are not modelled. The geofence is a
+  simple box clamp, not airspace awareness.
+- The failsafe is a toy version of return-to-home: no obstacle avoidance
+  on the way back, no landing detection beyond altitude, no manual
+  override.
